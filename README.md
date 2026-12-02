@@ -2,6 +2,10 @@
 
 一个只显示「浙商黄金」实时克价的 Windows 桌面悬浮球。单文件、免安装，基于 .NET Framework 4.x（Windows 10/11 自带），常驻内存约 40 MB。
 
+![悬浮球预览](preview.png)
+
+界面示意：半透明黑色球体 + 哑光金边，右侧是贴边收起后的箭头。
+
 ## 使用
 
 双击 `ZsGoldBall.exe` 运行，右下角会出现一个圆形悬浮球，显示当前金价和当日涨跌。
@@ -86,4 +90,5 @@ build.bat
 | `ZsGoldBall.cs` | 全部源码（WinForms + 分层窗口绘制） |
 | `build.bat` | 一键编译 |
 | `app.ico` | 程序/托盘图标 |
+| `preview.png` | README 预览图 |
 | `MakeIcon.cs` | 图标生成源码（尺寸 16~256，32 位 DIB） |

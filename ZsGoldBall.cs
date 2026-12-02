@@ -844,11 +844,18 @@ namespace ZsGoldBall
                     g.FillPath(bg, path);
             }
 
-            // 金色外圈
-            float rimInset = 2.4f * u;
-            RectangleF rim = new RectangleF(rimInset, rimInset, Width - 2 * rimInset, Height - 2 * rimInset);
-            using (Pen rimPen = new Pen(Color.FromArgb(255, 201, 164, 92), 2.8f * u))
-                g.DrawEllipse(rimPen, rim);
+            // 金色外圈（用填充环绘制，避免细线锯齿）
+            float rimInset = 1.2f * u;
+            RectangleF rimOuter = new RectangleF(rimInset, rimInset,
+                Width - 2 * rimInset, Height - 2 * rimInset);
+            RectangleF rimInner = RectangleF.Inflate(rimOuter, -2.8f * u, -2.8f * u);
+            using (GraphicsPath ringPath = new GraphicsPath(FillMode.Alternate))
+            {
+                ringPath.AddEllipse(rimOuter);
+                ringPath.AddEllipse(rimInner);
+                using (SolidBrush rimBrush = new SolidBrush(Color.FromArgb(255, 201, 164, 92)))
+                    g.FillPath(rimBrush, ringPath);
+            }
 
             using (StringFormat center = new StringFormat
             {
