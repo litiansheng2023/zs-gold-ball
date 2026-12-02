@@ -1,7 +1,5 @@
 # 浙商金价悬浮球
 
-<img width="160" height="160" alt="image" src="https://github.com/user-attachments/assets/0a5db7f7-9d6f-494b-aace-38d36eae5447" />
-
 一个只显示「浙商黄金」实时克价的 Windows 桌面悬浮球。单文件、免安装，基于 .NET Framework 4.x（Windows 10/11 自带），常驻内存约 40 MB。
 
 ## 使用
