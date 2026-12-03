@@ -191,6 +191,7 @@ namespace ZsGoldBall
         private readonly NotifyIcon tray;
 
         private Bitmap canvas;
+        private Bitmap ballBase;
         private string price = "--";
         private string rate = "";
         private string amount = "";
@@ -206,6 +207,8 @@ namespace ZsGoldBall
         private int edge = 1;
         private bool hover;
         private int ballPx;
+        private System.Windows.Forms.Timer animTimer;
+        private float sweepAngle;
 
         public BallForm()
         {
@@ -358,6 +361,14 @@ namespace ZsGoldBall
             timer.Interval = Config.Interval;
             timer.Tick += delegate { Fetch(); };
 
+            animTimer = new System.Windows.Forms.Timer();
+            animTimer.Interval = 40;
+            animTimer.Tick += delegate
+            {
+                sweepAngle = (sweepAngle + 3.5f) % 360f;
+                if (!collapsed) Render();
+            };
+
             MouseDown += OnMouseDown;
             MouseMove += OnMouseMove;
             MouseUp += OnMouseUp;
@@ -379,10 +390,13 @@ namespace ZsGoldBall
                 Render();
                 Fetch();
                 timer.Start();
+                animTimer.Start();
             };
             FormClosing += delegate
             {
+                animTimer.Stop();
                 SavePosition();
+                if (ballBase != null) { ballBase.Dispose(); ballBase = null; }
                 if (tray != null)
                 {
                     tray.Visible = false;
@@ -548,6 +562,7 @@ namespace ZsGoldBall
             Config.Edge = target;
             Config.Collapsed = true;
             SavePosition();
+            animTimer.Stop();
             collapsed = true;
             hover = false;
             ApplyCollapsedBounds();
@@ -567,6 +582,7 @@ namespace ZsGoldBall
             Location = new Point(Config.X, Config.Y);
             EnsureOnScreen();
             SavePosition();
+            animTimer.Start();
             UpdateMenuChecks();
             Render();
         }
@@ -660,6 +676,7 @@ namespace ZsGoldBall
         private void Quit()
         {
             timer.Stop();
+            animTimer.Stop();
             SavePosition();
             Close();
         }
@@ -815,6 +832,107 @@ namespace ZsGoldBall
             ApplyLayered();
         }
 
+        private Bitmap BuildBallBase(int size)
+        {
+            float u = size / 128f;
+            float half = size / 2f;
+            Bitmap bmp = new Bitmap(size, size, PixelFormat.Format32bppArgb);
+
+            using (Graphics g = Graphics.FromImage(bmp))
+            {
+                g.Clear(Color.Transparent);
+                g.SmoothingMode = SmoothingMode.AntiAlias;
+
+                float pad = 1.2f * u;
+                RectangleF circle = new RectangleF(pad, pad, size - 2 * pad, size - 2 * pad);
+
+                float rimInset = 4.2f * u;
+                float ringWidth = 2.6f * u;
+                float ringOuterR = half - rimInset;
+                float ringInnerR = ringOuterR - ringWidth;
+                RectangleF rimOuter = new RectangleF(half - ringOuterR, half - ringOuterR,
+                    ringOuterR * 2f, ringOuterR * 2f);
+
+                using (GraphicsPath body = new GraphicsPath())
+                {
+                    body.AddEllipse(circle);
+
+                    using (LinearGradientBrush bg = new LinearGradientBrush(
+                        circle,
+                        Color.FromArgb(172, 0, 0, 0),
+                        Color.FromArgb(196, 0, 0, 0),
+                        62f))
+                        g.FillPath(bg, body);
+
+                    // 外圈发光：沿球体深色边晕开
+                    GraphicsState bodyState = g.Save();
+                    g.SetClip(body, CombineMode.Replace);
+                    int outerSteps = 9;
+                    using (Pen outerGlow = new Pen(Color.Empty, 1.9f * u))
+                    {
+                        for (int i = outerSteps; i >= 0; i--)
+                        {
+                            float t = i / (float)outerSteps;
+                            float radius = ringOuterR + 1.5f * u * t;
+                            int alpha = (int)Math.Round(86 * Math.Pow(1 - t, 1.8));
+                            outerGlow.Color = Color.FromArgb(alpha, 245, 205, 126);
+                            g.DrawEllipse(outerGlow, half - radius, half - radius,
+                                radius * 2f, radius * 2f);
+                        }
+                    }
+                    g.Restore(bodyState);
+                }
+
+                // 内圈暗边：浅色背景下给金环和光晕留出对比
+                int vignetteSteps = 14;
+                using (Pen vignette = new Pen(Color.Empty, 2.6f * u))
+                {
+                    for (int i = 0; i < vignetteSteps; i++)
+                    {
+                        float t = i / (float)(vignetteSteps - 1);
+                        float radius = (ringInnerR - 1f * u) - 9f * u * t;
+                        int alpha = (int)Math.Round(100 * Math.Pow(1 - t, 1.15));
+                        vignette.Color = Color.FromArgb(alpha, 0, 0, 0);
+                        g.DrawEllipse(vignette, half - radius, half - radius,
+                            radius * 2f, radius * 2f);
+                    }
+                }
+
+                // 金色柔光：从金环内侧晕开
+                int glowSteps = 14;
+                using (Pen glowPen = new Pen(Color.Empty, 2.8f * u))
+                {
+                    for (int i = glowSteps; i >= 0; i--)
+                    {
+                        float t = i / (float)glowSteps;
+                        float radius = ringInnerR - 5f * u * t;
+                        int alpha = (int)Math.Round(92 * Math.Pow(1 - t, 2f));
+                        glowPen.Color = Color.FromArgb(alpha, 238, 188, 96);
+                        g.DrawEllipse(glowPen, half - radius, half - radius,
+                            radius * 2f, radius * 2f);
+                    }
+                }
+
+                // 金色外圈（用填充环绘制，避免细线锯齿）
+                RectangleF rimInner = RectangleF.Inflate(rimOuter, -ringWidth, -ringWidth);
+                using (GraphicsPath ringPath = new GraphicsPath(FillMode.Alternate))
+                {
+                    ringPath.AddEllipse(rimOuter);
+                    ringPath.AddEllipse(rimInner);
+                    using (SolidBrush rimBrush = new SolidBrush(Color.FromArgb(255, 178, 143, 86)))
+                        g.FillPath(rimBrush, ringPath);
+                }
+
+                // 金环的明暗边：浅色背景下也能立住轮廓
+                using (Pen edgeDark = new Pen(Color.FromArgb(86, 84, 58, 22), 0.9f * u))
+                    g.DrawEllipse(edgeDark, RectangleF.Inflate(rimOuter, -0.45f * u, -0.45f * u));
+                using (Pen edgeLight = new Pen(Color.FromArgb(72, 255, 240, 206), 0.8f * u))
+                    g.DrawEllipse(edgeLight, RectangleF.Inflate(rimInner, 0.4f * u, 0.4f * u));
+            }
+
+            return bmp;
+        }
+
         private void DrawBall(Graphics g)
         {
             float u = Width / 128f;
@@ -829,33 +947,50 @@ namespace ZsGoldBall
                         ? Color.FromArgb(255, 79, 186, 139)
                         : Color.FromArgb(255, 226, 211, 180);
 
-            float pad = 4f * u;
+            float pad = 1.2f * u;
             RectangleF circle = new RectangleF(pad, pad, Width - 2 * pad, Height - 2 * pad);
 
-            using (GraphicsPath path = new GraphicsPath())
-            {
-                path.AddEllipse(circle);
+            // 金环嵌在球体内部，外留一圈深色边，浅色背景下轮廓才立得住
+            float rimInset = 4.2f * u;
+            float ringWidth = 2.6f * u;
+            float ringOuterR = Width / 2f - rimInset;
+            float ringInnerR = ringOuterR - ringWidth;
+            float ringRadius = ringOuterR - ringWidth / 2f;
+            RectangleF rimOuter = new RectangleF(Width / 2f - ringOuterR, Height / 2f - ringOuterR,
+                ringOuterR * 2f, ringOuterR * 2f);
 
-                using (LinearGradientBrush bg = new LinearGradientBrush(
-                    circle,
-                    Color.FromArgb(140, 0, 0, 0),
-                    Color.FromArgb(166, 0, 0, 0),
-                    62f))
-                    g.FillPath(bg, path);
+            if (ballBase == null || ballBase.Width != Width)
+            {
+                if (ballBase != null) ballBase.Dispose();
+                ballBase = BuildBallBase(Width);
+            }
+            g.DrawImageUnscaled(ballBase, 0, 0);
+
+            // 跑马灯头部光晕：画在金环之下，只向球内扩散
+            float headRad = sweepAngle * (float)Math.PI / 180f;
+            float headX = Width / 2f + ringRadius * (float)Math.Cos(headRad);
+            float headY = Height / 2f + ringRadius * (float)Math.Sin(headRad);
+            float bloomR = 4.5f * u;
+            float innerR = ringInnerR - 0.5f * u;
+            using (GraphicsPath bloom = new GraphicsPath())
+            using (GraphicsPath innerClip = new GraphicsPath())
+            {
+                bloom.AddEllipse(headX - bloomR, headY - bloomR, bloomR * 2f, bloomR * 2f);
+                innerClip.AddEllipse(Width / 2f - innerR, Height / 2f - innerR,
+                    innerR * 2f, innerR * 2f);
+                GraphicsState bs = g.Save();
+                g.SetClip(innerClip, CombineMode.Replace);
+                using (PathGradientBrush bg2 = new PathGradientBrush(bloom))
+                {
+                    bg2.CenterColor = Color.FromArgb(150, 255, 232, 180);
+                    bg2.SurroundColors = new[] { Color.FromArgb(0, 255, 214, 140) };
+                    g.FillPath(bg2, bloom);
+                }
+                g.Restore(bs);
             }
 
-            // 金色外圈（用填充环绘制，避免细线锯齿）
-            float rimInset = 1.2f * u;
-            RectangleF rimOuter = new RectangleF(rimInset, rimInset,
-                Width - 2 * rimInset, Height - 2 * rimInset);
-            RectangleF rimInner = RectangleF.Inflate(rimOuter, -2.8f * u, -2.8f * u);
-            using (GraphicsPath ringPath = new GraphicsPath(FillMode.Alternate))
-            {
-                ringPath.AddEllipse(rimOuter);
-                ringPath.AddEllipse(rimInner);
-                using (SolidBrush rimBrush = new SolidBrush(Color.FromArgb(255, 201, 164, 92)))
-                    g.FillPath(rimBrush, ringPath);
-            }
+            // 跑马灯：沿金环顺时针流动的高光
+            DrawComet(g, Width / 2f, Height / 2f, ringRadius, ringWidth);
 
             using (StringFormat center = new StringFormat
             {
@@ -929,14 +1064,19 @@ namespace ZsGoldBall
             bool vertical = edge == 0 || edge == 1;
             float radius = (vertical ? Width : Height) / 2f;
 
-            using (GraphicsPath path = RoundedRect(new RectangleF(0, 0, Width, Height), radius))
+            using (GraphicsPath bodyPath = RoundedRect(new RectangleF(0, 0, Width, Height), radius))
             {
-                using (SolidBrush bg = new SolidBrush(Color.FromArgb(hover ? 160 : 146, 0, 0, 0)))
-                    g.FillPath(bg, path);
-
-                using (Pen pen = new Pen(Color.FromArgb(255, 201, 164, 92), 1.6f * u))
-                    g.DrawPath(pen, path);
+                using (SolidBrush bg = new SolidBrush(Color.FromArgb(hover ? 188 : 172, 0, 0, 0)))
+                    g.FillPath(bg, bodyPath);
             }
+
+            // 边框向内收半个笔宽，避免贴边处被窗口裁掉、闭合不上
+            float inset = 0.8f * u;
+            using (GraphicsPath path = RoundedRect(
+                new RectangleF(inset, inset, Width - 2 * inset, Height - 2 * inset),
+                (vertical ? Width : Height) / 2f - inset))
+            using (Pen pen = new Pen(Color.FromArgb(255, 178, 143, 86), 1.6f * u))
+                g.DrawPath(pen, path);
 
             float cx = Width / 2f;
             float cy = Height / 2f;
@@ -979,6 +1119,43 @@ namespace ZsGoldBall
             path.AddArc(r.X, r.Bottom - d, d, d, 90, 90);
             path.CloseFigure();
             return path;
+        }
+
+        private void DrawComet(Graphics g, float cx, float cy, float ringRadius, float bandWidth)
+        {
+            const float tail = 100f;
+            const int segs = 40;
+            float step = tail / segs;
+            float r = ringRadius;
+            RectangleF arc = new RectangleF(cx - r, cy - r, r * 2f, r * 2f);
+            Color gold = Color.FromArgb(255, 222, 180, 104);
+            Color hot = Color.FromArgb(255, 255, 240, 186);
+
+            for (int i = 0; i < segs; i++)
+            {
+                float t = (i + 1f) / segs;
+                float start = sweepAngle - tail + i * step;
+                float k = (float)Math.Pow(t, 1.5);
+                Color c = Mix(gold, hot, k);
+                float w = bandWidth * (0.72f + 0.28f * t);
+
+                using (Pen p = new Pen(c, w))
+                {
+                    p.StartCap = LineCap.Round;
+                    p.EndCap = LineCap.Round;
+                    g.DrawArc(p, arc, start, step + 1.4f);
+                }
+            }
+        }
+
+        private static Color Mix(Color a, Color b, float t)
+        {
+            t = Math.Max(0f, Math.Min(1f, t));
+            return Color.FromArgb(
+                (int)Math.Round(a.A + (b.A - a.A) * t),
+                (int)Math.Round(a.R + (b.R - a.R) * t),
+                (int)Math.Round(a.G + (b.G - a.G) * t),
+                (int)Math.Round(a.B + (b.B - a.B) * t));
         }
 
         private static void DrawShadowed(Graphics g, string text, Font font, Color color,
